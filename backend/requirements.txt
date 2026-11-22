@@ -16,3 +16,4 @@ PyJWT[crypto]==2.10.1
 python-multipart
 boto3
 orjson
+tzdata

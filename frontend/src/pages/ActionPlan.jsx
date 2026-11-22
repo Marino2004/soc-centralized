@@ -49,6 +49,7 @@ export default function ActionPlan() {
   const deferredSearch = useDeferredValue(search);
   const [sevFilter, setSevFilter] = useState('');
   const [pkgFilter, setPkgFilter] = useState('');
+  const [onlyNew, setOnlyNew] = useState(false);
   const [modal, setModal] = useState(null); // { type: 'cve' | 'agent', id }
 
   const requestId = useRef(0);
@@ -93,6 +94,11 @@ export default function ActionPlan() {
   }, [cves]);
   const activePkg = pkgOptions.includes(pkgFilter) ? pkgFilter : '';
 
+  const newCount = useMemo(() => cves.filter((c) => c.isNew).length, [cves]);
+  const lastSync = meta.live?.last_sync_at
+    ? new Date(meta.live.last_sync_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+    : null;
+
   const sevCounts = useMemo(() => {
     const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
     cves.forEach((c) => { if (counts[c.severity] !== undefined) counts[c.severity]++; });
@@ -103,17 +109,17 @@ export default function ActionPlan() {
     const q = deferredSearch.toLowerCase();
     return sortRows(cves, cveSort, ['severity']).filter((c) => {
       const text = [c.cve, c.title, ...c.packages, ...c.agents.map((a) => a.name)].join(' ').toLowerCase();
-      return (!q || text.includes(q)) && (!sevFilter || c.severity === sevFilter) && (!activePkg || c.packages.includes(activePkg));
+      return (!q || text.includes(q)) && (!sevFilter || c.severity === sevFilter) && (!activePkg || c.packages.includes(activePkg)) && (!onlyNew || c.isNew);
     });
-  }, [cves, cveSort, deferredSearch, sevFilter, activePkg]);
+  }, [cves, cveSort, deferredSearch, sevFilter, activePkg, onlyNew]);
 
   const agentRows = useMemo(() => {
     const q = deferredSearch.toLowerCase();
     return sortRows(agents, agentSort, ['maxSeverity']).filter((a) => {
       const text = [a.name, a.id, ...a.cves.map((c) => c.cve)].join(' ').toLowerCase();
-      return (!q || text.includes(q)) && (!sevFilter || a.maxSeverity === sevFilter);
+      return (!q || text.includes(q)) && (!sevFilter || a.maxSeverity === sevFilter) && (!onlyNew || a.isNew);
     });
-  }, [agents, agentSort, deferredSearch, sevFilter]);
+  }, [agents, agentSort, deferredSearch, sevFilter, onlyNew]);
 
   const toggleSort = (setter) => (key) =>
     setter((s) => ({ key, dir: s.key === key ? -s.dir : -1 }));
@@ -131,8 +137,14 @@ export default function ActionPlan() {
   const subtitle =
     status === 'ready' ? (
       <>
-        {cves.length} CVE distinctes détectées sur {agents.length} agents ({meta.total_buckets ?? '?'} occurrences)
+        {meta.new_only
+          ? `${cves.length} nouvelle${cves.length > 1 ? 's' : ''} CVE détectée${cves.length > 1 ? 's' : ''} ce jour sur ${agents.length} agents (${meta.total_buckets ?? '?'} occurrences)`
+          : `${cves.length} CVE distinctes détectées sur ${agents.length} agents (${meta.total_buckets ?? '?'} occurrences)`}
+        {meta.new_only && meta.inventory_total != null && (
+          <span className="period-pill">{meta.inventory_total} ouvertes au total</span>
+        )}
         {period && <span className="period-pill">{period}</span>}
+        {lastSync && <span className="period-pill">dernière détection {lastSync}</span>}
       </>
     ) : status === 'loading' ? 'Chargement des vulnérabilités…' : 'Impossible de charger les données';
 
@@ -152,11 +164,21 @@ export default function ActionPlan() {
         </div>
       )}
 
-      {status === 'ready' && (
+      {status === 'ready' && cves.length === 0 && (
+        <div className="empty-state clay-card">
+          Aucune nouvelle vulnérabilité détectée{day ? ` le ${day}` : " aujourd'hui"}.
+          {meta.inventory_total != null && (
+            <div className="empty-reason">{meta.inventory_total} vulnérabilités restent ouvertes dans l'inventaire.</div>
+          )}
+        </div>
+      )}
+
+      {status === 'ready' && cves.length > 0 && (
         <>
           <Stats>
             <Stat tone="accent" value={cves.length} label="CVE distinctes" />
             <Stat tone="accent" value={agents.length} label="Agents touchés" />
+            {newCount > 0 && <Stat tone="ok" value={newCount} label="Nouvelles aujourd'hui" />}
             <Stat tone="critical" value={sevCounts.Critical} label="Critical" />
             <Stat value={sevCounts.High} label="High" />
             <Stat value={sevCounts.Medium} label="Medium" />
@@ -188,6 +210,9 @@ export default function ActionPlan() {
               <option value="">Tous paquets</option>
               {pkgOptions.map((p) => <option key={p} value={p}>{p}</option>)}
             </Select>
+            <button type="button" className={`clay-btn clay-btn-secondary${onlyNew ? ' is-active' : ''}`} aria-pressed={onlyNew} onClick={() => setOnlyNew((v) => !v)}>
+              Nouvelles uniquement
+            </button>
             <ReloadButton onClick={reload} />
           </div>
 
@@ -211,7 +236,7 @@ export default function ActionPlan() {
                       return (
                         <tr key={c.cve}>
                           <td><span className={`badge ${sevClass(c.severity)}`}>{c.severity}</span></td>
-                          <td>{c.cve}<span className="sub">{c.title}</span></td>
+                          <td>{c.cve}{c.isNew && <span className="new-badge">Nouveau</span>}<span className="sub">{c.title}</span></td>
                           <td>{c.cvss != null ? c.cvss.toFixed(1) : '—'}</td>
                           <td>{pkgPreview || '—'}</td>
                           <td>
@@ -236,7 +261,7 @@ export default function ActionPlan() {
                     {agentRows.map((a) => (
                       <tr key={a.id}>
                         <td><span className={`badge ${sevClass(a.maxSeverity)}`}>{a.maxSeverity}</span></td>
-                        <td>{a.name}<span className="sub">{a.id}</span></td>
+                        <td>{a.name}{a.isNew && <span className="new-badge">Nouveau</span>}<span className="sub">{a.id}</span></td>
                         <td>{a.cveCount}</td>
                         <td>
                           <ChipList items={a.cves.map((c) => c.cve)} max={3} onOpen={() => setModal({ type: 'agent', id: a.id })} />

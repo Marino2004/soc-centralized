@@ -6,6 +6,7 @@ from typing import Optional
 from src.clients.wazuh_indexer import WazuhIndexerClient
 from src.collectors.daily_action_plan import DailyActionPlanCollector, StatesVulnerabilityCollector
 from src.utils.date_utils import DEFAULT_DAILY_INDEX_PATTERN, get_day_label
+from src.utils.new_detection import filter_new_today, new_only_enabled
 from src.utils.source_utils import states_index_pattern, vuln_source
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,9 @@ class LiveActionPlanService:
     ) -> tuple[list[dict], list[str]]:
         indices = indices_override or self.live_indices(collection_date)
         collected = self._collector.get_vulnerabilities_by_agent(indices, page_size=page_size)
+        if self.source == "states" and new_only_enabled():
+            # Le JSON du jour ne contient que les nouvelles : on ne compare qu'à celles-ci.
+            collected, _ = filter_new_today(collected, collection_date)
         new_buckets = find_new_buckets(payload, collected)
         logger.info(
             "Live : %d bucket(s) lus sur %s, %d nouveau(x)",

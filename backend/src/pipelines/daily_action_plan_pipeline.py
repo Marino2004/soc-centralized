@@ -50,10 +50,14 @@ def run_daily_action_plan_pipeline(
     with file_lock(base_dir / "logs" / LOCK_NAME, timeout=300), \
             tempfile.TemporaryDirectory() as tmp_dir:
         local_json_path = Path(tmp_dir) / f"data_{day_label}.json"
+        # Inventaire complet (jamais publié) : la base de suivi en a besoin pour détecter
+        # les vulnérabilités corrigées, alors que le JSON publié ne contient que les nouvelles.
+        full_json_path = Path(tmp_dir) / f"inventory_{day_label}.json"
         daily_service.generate_data_json(
             collection_date,
             output_path=local_json_path,
             indices_override=indices_override,
+            full_output_path=full_json_path,
         )
         _guard_empty_inventory(local_json_path)
         if vuln_source() == "alerts":
@@ -73,7 +77,8 @@ def run_daily_action_plan_pipeline(
         )
 
         try:
-            loader = VulnerabilityTrackingLoader(data_json_path=local_json_path)
+            loader_path = full_json_path if full_json_path.exists() else local_json_path
+            loader = VulnerabilityTrackingLoader(data_json_path=loader_path)
             nb_loaded = loader.load()
             print(f"Suivi vulnérabilités chargé en base : {nb_loaded} enregistrements ({day_label})")
         except Exception:
@@ -90,7 +95,8 @@ def _guard_empty_inventory(local_json_path: Path) -> None:
     if vuln_source() != "states":
         return
     meta = json.loads(local_json_path.read_text(encoding="utf-8")).get("meta", {})
-    if meta.get("total_buckets", 0) == 0:
+    # En mode « nouvelles du jour », 0 nouvelle est normal : on contrôle l'inventaire complet.
+    if meta.get("inventory_total", meta.get("total_buckets", 0)) == 0:
         raise RuntimeError(
             "Inventaire wazuh-states-vulnerabilities vide : publication et chargement en base annulés."
         )

@@ -448,6 +448,7 @@ td:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); border-le
 td:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; border-right: 1px solid var(--border); }
 tbody tr:hover td { background: var(--row-hover); }
 .sub { display: block; margin-top: 2px; max-width: 62ch; color: var(--muted); font-size: 0.82rem; font-weight: 500; overflow-wrap: anywhere; }
+.new-badge { display: inline-block; margin-left: 10px; padding: 1px 10px; border-radius: 9999px; background: linear-gradient(135deg, #6ee7b7, #10b981); color: #053b2a; font-family: var(--font-display); font-weight: 800; font-size: 0.7rem; vertical-align: middle; }
 td.fix { font-weight: 700; }
 td.fix.muted { color: var(--muted); font-weight: 500; }
 

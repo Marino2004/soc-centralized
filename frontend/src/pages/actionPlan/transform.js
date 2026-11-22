@@ -22,25 +22,28 @@ export function transformBuckets(buckets) {
     const pkgName = vuln.package?.name || '—';
     const pkgCondition = vuln.package?.condition || '—';
     const title = vuln.title || cve;
+    const isLive = b.live === true;
     const cvssRaw = vuln.cvss?.cvss3?.base_score;
     const cvss = cvssRaw != null ? parseFloat(cvssRaw) : null;
 
     if (!cveMap.has(cve)) {
-      cveMap.set(cve, { cve, severity, cvss, title, packages: new Set(), agents: [], agentIdsSeen: new Set() });
+      cveMap.set(cve, { cve, severity, cvss, title, isNew: false, packages: new Set(), agents: [], agentIdsSeen: new Set() });
     }
     const c = cveMap.get(cve);
     if (w(severity) > w(c.severity)) c.severity = severity;
     if (cvss != null && (c.cvss == null || cvss > c.cvss)) c.cvss = cvss;
+    if (isLive) c.isNew = true;
     c.packages.add(pkgName);
     if (!c.agentIdsSeen.has(agentId)) {
       c.agentIdsSeen.add(agentId);
-      c.agents.push({ id: agentId, name: agentName, package: pkgName, condition: pkgCondition });
+      c.agents.push({ id: agentId, name: agentName, package: pkgName, condition: pkgCondition, isNew: isLive });
     }
 
     if (!agentMap.has(agentId)) {
-      agentMap.set(agentId, { id: agentId, name: agentName, cves: new Map(), maxSeverity: 'None' });
+      agentMap.set(agentId, { id: agentId, name: agentName, cves: new Map(), maxSeverity: 'None', isNew: false });
     }
     const a = agentMap.get(agentId);
+    if (isLive) a.isNew = true;
     const prevSev = a.cves.get(cve);
     if (!prevSev || w(severity) > w(prevSev)) a.cves.set(cve, severity);
     if (w(severity) > w(a.maxSeverity)) a.maxSeverity = severity;
@@ -51,6 +54,7 @@ export function transformBuckets(buckets) {
     severity: c.severity,
     cvss: c.cvss,
     title: c.title,
+    isNew: c.isNew,
     packages: Array.from(c.packages).sort(),
     agentCount: c.agents.length,
     agents: c.agents,
@@ -60,6 +64,7 @@ export function transformBuckets(buckets) {
     id: a.id,
     name: a.name,
     maxSeverity: a.maxSeverity,
+    isNew: a.isNew,
     cveCount: a.cves.size,
     cves: Array.from(a.cves.entries())
       .map(([cve, severity]) => ({ cve, severity }))

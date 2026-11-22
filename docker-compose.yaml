@@ -99,6 +99,37 @@ services:
     networks: [internal]
     restart: "no"
 
+  # Détection en continu : toutes les LIVE_INTERVAL_SECONDS (600 s par défaut), ajoute au
+  # data_<jour>.json les nouvelles vulnérabilités (CVE, agent) apparues depuis le dernier passage.
+  # Ne retire jamais rien : les corrections sont prises en compte par le run daily.
+  # Le verrou partagé avec le run daily est dans ./logs -> ce volume est obligatoire.
+  wazuh-live:
+    build: ./backend
+    container_name: wazuh-report-live
+    env_file: [.env]
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET_DASHBOARD: dashboard-data
+    command: >
+      sh -c 'while true; do
+        python main.py --only live_action_plan || true;
+        sleep ${LIVE_INTERVAL_SECONDS:-600};
+      done'
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/config:/app/config
+      - ./backend/main.py:/app/main.py
+      - ./logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    networks: [internal]
+    restart: unless-stopped
+
   frontend-web:
     build: ./frontend
     container_name: wazuh-frontend-web
