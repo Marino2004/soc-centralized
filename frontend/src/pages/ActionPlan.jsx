@@ -1,0 +1,271 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import DatePicker from '../components/Calendar';
+import Modal from '../components/Modal';
+import {
+  ChipList, ErrorBox, Loader, PageHeader, ReloadButton, SearchInput, Select, Stat, Stats,
+} from '../components/ui';
+import { apiFetch, fetchJson } from '../lib/api';
+import { SEVERITY_ORDER, sevClass } from '../lib/constants';
+import CveModal from './actionPlan/CveModal';
+import RemediationCarousel from './actionPlan/RemediationCarousel';
+import { buildRemediations, sortRows, transformBuckets } from './actionPlan/transform';
+
+async function fetchCurrentUser() {
+  try {
+    return await fetchJson('/api/me');
+  } catch (err) {
+    console.error("Impossible de récupérer l'utilisateur connecté", err);
+    return null;
+  }
+}
+
+function SortableTh({ label, sortKey, sort, onSort }) {
+  if (!sortKey) return <th>{label}</th>;
+  const active = sort.key === sortKey;
+  return (
+    <th
+      className="sortable"
+      aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
+    >
+      <button type="button" onClick={() => onSort(sortKey)}>
+        {label}
+        <span className="sort-arrow" aria-hidden="true">{active ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
+      </button>
+    </th>
+  );
+}
+
+export default function ActionPlan() {
+  const [day, setDay] = useState(null); // null = latest.json
+  const [data, setData] = useState({ cves: [], agents: [], meta: {} });
+  const [status, setStatus] = useState('loading'); // loading | ready | error
+  const [errorReason, setErrorReason] = useState('');
+  const [user, setUser] = useState(null);
+
+  const [tab, setTab] = useState('cve');
+  const [cveSort, setCveSort] = useState({ key: 'cvss', dir: -1 });
+  const [agentSort, setAgentSort] = useState({ key: 'cveCount', dir: -1 });
+  const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const [sevFilter, setSevFilter] = useState('');
+  const [pkgFilter, setPkgFilter] = useState('');
+  const [modal, setModal] = useState(null); // { type: 'cve' | 'agent', id }
+
+  const requestId = useRef(0);
+
+  const loadData = useCallback(async (targetDay) => {
+    const myRequest = ++requestId.current;
+    setStatus('loading');
+    try {
+      const url = targetDay
+        ? `/data/daily_action_plan/data_${targetDay}.json`
+        : '/data/daily_action_plan/latest.json';
+
+      const [json, me] = await Promise.all([fetchJson(url), fetchCurrentUser()]);
+      if (myRequest !== requestId.current) return; // une requête plus récente a pris le relais
+
+      const buckets = json?.aggregations?.vulnerabilities_by_agent?.buckets;
+      if (!buckets) {
+        throw new Error('Structure inattendue : aggregations.vulnerabilities_by_agent.buckets introuvable');
+      }
+      setUser(me);
+      setData({ ...transformBuckets(buckets), meta: json.meta || {} });
+      setStatus('ready');
+    } catch (err) {
+      if (myRequest !== requestId.current) return;
+      setErrorReason(err.message);
+      setStatus('error');
+    }
+  }, []);
+
+  useEffect(() => { loadData(day); }, [day, loadData]);
+
+  // « Recharger » recharge le jour affiché (et non plus un événement de clic)
+  const reload = () => loadData(day);
+
+  const { cves, agents, meta } = data;
+
+  const remediations = useMemo(() => buildRemediations(cves), [cves]);
+  const pkgOptions = useMemo(() => {
+    const set = new Set();
+    cves.forEach((c) => c.packages.forEach((p) => set.add(p)));
+    return Array.from(set).sort();
+  }, [cves]);
+  const activePkg = pkgOptions.includes(pkgFilter) ? pkgFilter : '';
+
+  const sevCounts = useMemo(() => {
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+    cves.forEach((c) => { if (counts[c.severity] !== undefined) counts[c.severity]++; });
+    return counts;
+  }, [cves]);
+
+  const cveRows = useMemo(() => {
+    const q = deferredSearch.toLowerCase();
+    return sortRows(cves, cveSort, ['severity']).filter((c) => {
+      const text = [c.cve, c.title, ...c.packages, ...c.agents.map((a) => a.name)].join(' ').toLowerCase();
+      return (!q || text.includes(q)) && (!sevFilter || c.severity === sevFilter) && (!activePkg || c.packages.includes(activePkg));
+    });
+  }, [cves, cveSort, deferredSearch, sevFilter, activePkg]);
+
+  const agentRows = useMemo(() => {
+    const q = deferredSearch.toLowerCase();
+    return sortRows(agents, agentSort, ['maxSeverity']).filter((a) => {
+      const text = [a.name, a.id, ...a.cves.map((c) => c.cve)].join(' ').toLowerCase();
+      return (!q || text.includes(q)) && (!sevFilter || a.maxSeverity === sevFilter);
+    });
+  }, [agents, agentSort, deferredSearch, sevFilter]);
+
+  const toggleSort = (setter) => (key) =>
+    setter((s) => ({ key, dir: s.key === key ? -s.dir : -1 }));
+
+  const modalCve = modal?.type === 'cve' ? cves.find((c) => c.cve === modal.id) : null;
+  const modalAgent = modal?.type === 'agent' ? agents.find((a) => a.id === modal.id) : null;
+  const closeModal = useCallback(() => setModal(null), []);
+
+  const period = meta.collection_date
+    ? meta.collection_date
+    : meta.date_from && meta.date_to
+      ? `${meta.date_from.slice(0, 10)} → ${meta.date_to.slice(0, 10)}`
+      : '';
+
+  const subtitle =
+    status === 'ready' ? (
+      <>
+        {cves.length} CVE distinctes détectées sur {agents.length} agents ({meta.total_buckets ?? '?'} occurrences)
+        {period && <span className="period-pill">{period}</span>}
+      </>
+    ) : status === 'loading' ? 'Chargement des vulnérabilités…' : 'Impossible de charger les données';
+
+  return (
+    <>
+      <PageHeader title="Vulnérabilités détectées" subtitle={subtitle}>
+        <DatePicker selectedDate={day} onSelect={setDay} />
+      </PageHeader>
+
+      {status === 'loading' && <Loader label="Chargement des vulnérabilités…" />}
+
+      {status === 'error' && (
+        <div className="empty-state clay-card">
+          Impossible de charger les données du plan d'action{day ? ` du ${day}` : ''}.
+          <div className="empty-reason">{errorReason}</div>
+          <ReloadButton onClick={reload} />
+        </div>
+      )}
+
+      {status === 'ready' && (
+        <>
+          <Stats>
+            <Stat tone="accent" value={cves.length} label="CVE distinctes" />
+            <Stat tone="accent" value={agents.length} label="Agents touchés" />
+            <Stat tone="critical" value={sevCounts.Critical} label="Critical" />
+            <Stat value={sevCounts.High} label="High" />
+            <Stat value={sevCounts.Medium} label="Medium" />
+            <Stat value={sevCounts.Low} label="Low" />
+          </Stats>
+
+          <section className="remediation-section">
+            <h2 className="section-title">
+              Remédiations à effet multiple <small>— un correctif, plusieurs CVE résolus</small>
+            </h2>
+            <RemediationCarousel remediations={remediations} />
+          </section>
+
+          <div className="toolbar clay-card">
+            <div className="tabs" role="tablist" aria-label="Mode d'affichage">
+              <button type="button" role="tab" aria-selected={tab === 'cve'} className={`tab${tab === 'cve' ? ' active' : ''}`} onClick={() => setTab('cve')}>
+                Par CVE
+              </button>
+              <button type="button" role="tab" aria-selected={tab === 'agent'} className={`tab${tab === 'agent' ? ' active' : ''}`} onClick={() => setTab('agent')}>
+                Par agent
+              </button>
+            </div>
+            <SearchInput value={search} onChange={setSearch} placeholder="Rechercher (CVE, agent, paquet...)" />
+            <Select value={sevFilter} onChange={setSevFilter} label="Filtrer par sévérité">
+              <option value="">Toutes sévérités</option>
+              {SEVERITY_ORDER.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+            <Select value={activePkg} onChange={setPkgFilter} label="Filtrer par paquet">
+              <option value="">Tous paquets</option>
+              {pkgOptions.map((p) => <option key={p} value={p}>{p}</option>)}
+            </Select>
+            <ReloadButton onClick={reload} />
+          </div>
+
+          <div className="table-card clay-card">
+            <div className="table-scroll">
+              {tab === 'cve' ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <SortableTh label="Sévérité" sortKey="severity" sort={cveSort} onSort={toggleSort(setCveSort)} />
+                      <SortableTh label="CVE" sortKey="cve" sort={cveSort} onSort={toggleSort(setCveSort)} />
+                      <SortableTh label="CVSS" sortKey="cvss" sort={cveSort} onSort={toggleSort(setCveSort)} />
+                      <SortableTh label="Paquet(s)" />
+                      <SortableTh label="Agents touchés" sortKey="agentCount" sort={cveSort} onSort={toggleSort(setCveSort)} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cveRows.map((c) => {
+                      const pkgPreview =
+                        c.packages.slice(0, 2).join(', ') + (c.packages.length > 2 ? `, +${c.packages.length - 2}` : '');
+                      return (
+                        <tr key={c.cve}>
+                          <td><span className={`badge ${sevClass(c.severity)}`}>{c.severity}</span></td>
+                          <td>{c.cve}<span className="sub">{c.title}</span></td>
+                          <td>{c.cvss != null ? c.cvss.toFixed(1) : '—'}</td>
+                          <td>{pkgPreview || '—'}</td>
+                          <td>
+                            <ChipList items={c.agents.map((a) => a.name)} max={3} onOpen={() => setModal({ type: 'cve', id: c.cve })} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <SortableTh label="Sévérité max" sortKey="maxSeverity" sort={agentSort} onSort={toggleSort(setAgentSort)} />
+                      <SortableTh label="Agent" sortKey="name" sort={agentSort} onSort={toggleSort(setAgentSort)} />
+                      <SortableTh label="Nb CVE" sortKey="cveCount" sort={agentSort} onSort={toggleSort(setAgentSort)} />
+                      <SortableTh label="CVE principales" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agentRows.map((a) => (
+                      <tr key={a.id}>
+                        <td><span className={`badge ${sevClass(a.maxSeverity)}`}>{a.maxSeverity}</span></td>
+                        <td>{a.name}<span className="sub">{a.id}</span></td>
+                        <td>{a.cveCount}</td>
+                        <td>
+                          <ChipList items={a.cves.map((c) => c.cve)} max={3} onOpen={() => setModal({ type: 'agent', id: a.id })} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {(tab === 'cve' ? cveRows : agentRows).length === 0 && (
+                <div className="load-msg">Aucun résultat ne correspond aux filtres.</div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {modalCve && <CveModal cve={modalCve} user={user} onClose={closeModal} />}
+
+      {modalAgent && (
+        <Modal title={`${modalAgent.name} — ${modalAgent.cves.length} CVE`} onClose={closeModal}>
+          {modalAgent.cves.map((c) => (
+            <div className="modal-row" key={c.cve}>
+              <span className="h">{c.cve}</span>
+              <span className={`badge ${sevClass(c.severity)}`}>{c.severity}</span>
+            </div>
+          ))}
+        </Modal>
+      )}
+    </>
+  );
+}
