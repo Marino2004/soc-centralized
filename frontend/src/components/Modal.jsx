@@ -1,9 +1,9 @@
 import { useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon } from './Icons';
+import { ChevronLeft, CloseIcon } from './Icons';
 
 /** Modale accessible : Échap, clic sur l'overlay, focus initial, scroll verrouillé. */
-export default function Modal({ title, onClose, toolbar, children }) {
+export default function Modal({ title, onClose, onBack, backLabel = 'Retour', toolbar, children }) {
   const titleId = useId();
 
   useEffect(() => {
@@ -24,6 +24,11 @@ export default function Modal({ title, onClose, toolbar, children }) {
     >
       <div className="modal clay-surface" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-head">
+          {onBack && (
+            <button type="button" className="clay-btn clay-btn-secondary clay-btn-sm" onClick={onBack}>
+              <ChevronLeft /> {backLabel}
+            </button>
+          )}
           <strong id={titleId}>{title}</strong>
           <button
             type="button"

@@ -118,3 +118,44 @@ export function sortRows(rows, { key, dir }, severityKeys = []) {
     return ((av ?? 0) - (bv ?? 0)) * dir;
   });
 }
+
+/**
+ * Vue « par paquet » : un paquet = une ligne, avec toutes les CVE qui le concernent
+ * (au lieu de répéter le même paquet sur des centaines de lignes de CVE).
+ */
+export function buildPackages(cves) {
+  const map = new Map();
+  for (const c of cves) {
+    const perPkg = new Map(); // paquet -> agents / conditions de cette CVE
+    for (const a of c.agents) {
+      const name = a.package || '—';
+      if (!perPkg.has(name)) perPkg.set(name, { agents: new Set(), conditions: new Set() });
+      const e = perPkg.get(name);
+      e.agents.add(a.name);
+      if (a.condition && a.condition !== '—') e.conditions.add(a.condition);
+    }
+    for (const [name, e] of perPkg) {
+      if (!map.has(name)) {
+        map.set(name, { package: name, cves: [], agents: new Set(), conditions: new Set(), severity: 'None', maxCvss: null, isNew: false });
+      }
+      const p = map.get(name);
+      p.cves.push({ cve: c.cve, severity: c.severity, cvss: c.cvss, title: c.title, isNew: c.isNew, agentCount: e.agents.size });
+      e.agents.forEach((x) => p.agents.add(x));
+      e.conditions.forEach((x) => p.conditions.add(x));
+      if (w(c.severity) > w(p.severity)) p.severity = c.severity;
+      if (c.cvss != null && (p.maxCvss == null || c.cvss > p.maxCvss)) p.maxCvss = c.cvss;
+      if (c.isNew) p.isNew = true;
+    }
+  }
+  return Array.from(map.values()).map((p) => ({
+    package: p.package,
+    severity: p.severity,
+    maxCvss: p.maxCvss,
+    isNew: p.isNew,
+    cveCount: p.cves.length,
+    agentCount: p.agents.size,
+    agents: Array.from(p.agents).sort(),
+    conditions: Array.from(p.conditions).sort(),
+    cves: p.cves.sort((a, b) => w(b.severity) - w(a.severity) || (b.cvss ?? 0) - (a.cvss ?? 0)),
+  }));
+}

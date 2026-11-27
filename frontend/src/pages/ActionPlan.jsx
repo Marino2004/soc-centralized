@@ -7,8 +7,10 @@ import {
 import { apiFetch, fetchJson } from '../lib/api';
 import { SEVERITY_ORDER, sevClass } from '../lib/constants';
 import CveModal from './actionPlan/CveModal';
+import { usePaging } from '../lib/usePaging';
+import PackageModal from './actionPlan/PackageModal';
 import RemediationCarousel from './actionPlan/RemediationCarousel';
-import { buildRemediations, sortRows, transformBuckets } from './actionPlan/transform';
+import { buildPackages, buildRemediations, sortRows, transformBuckets } from './actionPlan/transform';
 
 async function fetchCurrentUser() {
   try {
@@ -42,7 +44,8 @@ export default function ActionPlan() {
   const [errorReason, setErrorReason] = useState('');
   const [user, setUser] = useState(null);
 
-  const [tab, setTab] = useState('cve');
+  const [tab, setTab] = useState('package');
+  const [packageSort, setPackageSort] = useState({ key: 'cveCount', dir: -1 });
   const [cveSort, setCveSort] = useState({ key: 'cvss', dir: -1 });
   const [agentSort, setAgentSort] = useState({ key: 'cveCount', dir: -1 });
   const [search, setSearch] = useState('');
@@ -50,7 +53,7 @@ export default function ActionPlan() {
   const [sevFilter, setSevFilter] = useState('');
   const [pkgFilter, setPkgFilter] = useState('');
   const [onlyNew, setOnlyNew] = useState(false);
-  const [modal, setModal] = useState(null); // { type: 'cve' | 'agent', id }
+  const [modal, setModal] = useState(null); // { type: 'package' | 'cve' | 'agent', id, from? }
 
   const requestId = useRef(0);
 
@@ -99,6 +102,8 @@ export default function ActionPlan() {
     ? new Date(meta.live.last_sync_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
     : null;
 
+  const packages = useMemo(() => buildPackages(cves), [cves]);
+
   const sevCounts = useMemo(() => {
     const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
     cves.forEach((c) => { if (counts[c.severity] !== undefined) counts[c.severity]++; });
@@ -113,6 +118,19 @@ export default function ActionPlan() {
     });
   }, [cves, cveSort, deferredSearch, sevFilter, activePkg, onlyNew]);
 
+  const packageRows = useMemo(() => {
+    const q = deferredSearch.toLowerCase();
+    return sortRows(packages, packageSort, ['severity']).filter((p) => {
+      const text = [p.package, ...p.agents, ...p.cves.map((c) => c.cve)].join(' ').toLowerCase();
+      return (
+        (!q || text.includes(q)) &&
+        (!sevFilter || p.cves.some((c) => c.severity === sevFilter)) &&
+        (!activePkg || p.package === activePkg) &&
+        (!onlyNew || p.isNew)
+      );
+    });
+  }, [packages, packageSort, deferredSearch, sevFilter, activePkg, onlyNew]);
+
   const agentRows = useMemo(() => {
     const q = deferredSearch.toLowerCase();
     return sortRows(agents, agentSort, ['maxSeverity']).filter((a) => {
@@ -124,6 +142,14 @@ export default function ActionPlan() {
   const toggleSort = (setter) => (key) =>
     setter((s) => ({ key, dir: s.key === key ? -s.dir : -1 }));
 
+  const activeRows = tab === 'package' ? packageRows : tab === 'cve' ? cveRows : agentRows;
+  const sortState = tab === 'package' ? packageSort : tab === 'cve' ? cveSort : agentSort;
+  const paging = usePaging(
+    activeRows.length,
+    `${tab}|${deferredSearch}|${sevFilter}|${activePkg}|${onlyNew}|${sortState.key}|${sortState.dir}`
+  );
+
+  const modalPackage = modal?.type === 'package' ? packages.find((p) => p.package === modal.id) : null;
   const modalCve = modal?.type === 'cve' ? cves.find((c) => c.cve === modal.id) : null;
   const modalAgent = modal?.type === 'agent' ? agents.find((a) => a.id === modal.id) : null;
   const closeModal = useCallback(() => setModal(null), []);
@@ -178,6 +204,7 @@ export default function ActionPlan() {
           <Stats>
             <Stat tone="accent" value={cves.length} label="CVE distinctes" />
             <Stat tone="accent" value={agents.length} label="Agents touchés" />
+            <Stat tone="accent" value={packages.length} label="Paquets concernés" />
             {newCount > 0 && <Stat tone="ok" value={newCount} label="Nouvelles aujourd'hui" />}
             <Stat tone="critical" value={sevCounts.Critical} label="Critical" />
             <Stat value={sevCounts.High} label="High" />
@@ -194,6 +221,9 @@ export default function ActionPlan() {
 
           <div className="toolbar clay-card">
             <div className="tabs" role="tablist" aria-label="Mode d'affichage">
+              <button type="button" role="tab" aria-selected={tab === 'package'} className={`tab${tab === 'package' ? ' active' : ''}`} onClick={() => setTab('package')}>
+                Par paquet
+              </button>
               <button type="button" role="tab" aria-selected={tab === 'cve'} className={`tab${tab === 'cve' ? ' active' : ''}`} onClick={() => setTab('cve')}>
                 Par CVE
               </button>
@@ -218,7 +248,39 @@ export default function ActionPlan() {
 
           <div className="table-card clay-card">
             <div className="table-scroll">
-              {tab === 'cve' ? (
+              {tab === 'package' ? (
+                <table>
+                  <thead>
+                    <tr>
+                      <SortableTh label="Sévérité max" sortKey="severity" sort={packageSort} onSort={toggleSort(setPackageSort)} />
+                      <SortableTh label="Paquet" sortKey="package" sort={packageSort} onSort={toggleSort(setPackageSort)} />
+                      <SortableTh label="CVE" sortKey="cveCount" sort={packageSort} onSort={toggleSort(setPackageSort)} />
+                      <SortableTh label="CVSS max" sortKey="maxCvss" sort={packageSort} onSort={toggleSort(setPackageSort)} />
+                      <SortableTh label="Agents touchés" sortKey="agentCount" sort={packageSort} onSort={toggleSort(setPackageSort)} />
+                      <SortableTh label="Correction" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {packageRows.slice(0, paging.visible).map((p) => (
+                      <tr key={p.package} className="row-click" onClick={() => setModal({ type: 'package', id: p.package })}>
+                        <td><span className={`badge ${sevClass(p.severity)}`}>{p.severity}</span></td>
+                        <td>
+                          <button type="button" className="row-link" onClick={(e) => { e.stopPropagation(); setModal({ type: 'package', id: p.package }); }}>
+                            {p.package}
+                          </button>
+                          {p.isNew && <span className="new-badge">Nouveau</span>}
+                        </td>
+                        <td><span className="count-pill">{p.cveCount} CVE</span></td>
+                        <td>{p.maxCvss != null ? p.maxCvss.toFixed(1) : '—'}</td>
+                        <td>
+                          <ChipList items={p.agents} max={2} onOpenMore={() => setModal({ type: 'package', id: p.package })} />
+                        </td>
+                        <td className="fix muted">{p.conditions[0] || 'Mettre à jour'}{p.conditions.length > 1 ? ` (+${p.conditions.length - 1})` : ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : tab === 'cve' ? (
                 <table>
                   <thead>
                     <tr>
@@ -230,7 +292,7 @@ export default function ActionPlan() {
                     </tr>
                   </thead>
                   <tbody>
-                    {cveRows.map((c) => {
+                    {cveRows.slice(0, paging.visible).map((c) => {
                       const pkgPreview =
                         c.packages.slice(0, 2).join(', ') + (c.packages.length > 2 ? `, +${c.packages.length - 2}` : '');
                       return (
@@ -258,7 +320,7 @@ export default function ActionPlan() {
                     </tr>
                   </thead>
                   <tbody>
-                    {agentRows.map((a) => (
+                    {agentRows.slice(0, paging.visible).map((a) => (
                       <tr key={a.id}>
                         <td><span className={`badge ${sevClass(a.maxSeverity)}`}>{a.maxSeverity}</span></td>
                         <td>{a.name}{a.isNew && <span className="new-badge">Nouveau</span>}<span className="sub">{a.id}</span></td>
@@ -271,15 +333,36 @@ export default function ActionPlan() {
                   </tbody>
                 </table>
               )}
-              {(tab === 'cve' ? cveRows : agentRows).length === 0 && (
-                <div className="load-msg">Aucun résultat ne correspond aux filtres.</div>
+              {activeRows.length === 0 && <div className="load-msg">Aucun résultat ne correspond aux filtres.</div>}
+              {paging.remaining > 0 && (
+                <div className="load-more">
+                  <button type="button" className="clay-btn clay-btn-secondary" onClick={paging.more}>
+                    Afficher {Math.min(paging.step, paging.remaining)} de plus ({paging.remaining} restantes)
+                  </button>
+                </div>
               )}
             </div>
           </div>
         </>
       )}
 
-      {modalCve && <CveModal cve={modalCve} user={user} onClose={closeModal} />}
+      {modalPackage && (
+        <PackageModal
+          pkg={modalPackage}
+          onClose={closeModal}
+          onOpenCve={(id) => setModal({ type: 'cve', id, from: modalPackage.package })}
+        />
+      )}
+
+      {modalCve && (
+        <CveModal
+          cve={modalCve}
+          user={user}
+          onClose={closeModal}
+          onBack={modal.from ? () => setModal({ type: 'package', id: modal.from }) : undefined}
+          backLabel="Paquet"
+        />
+      )}
 
       {modalAgent && (
         <Modal title={`${modalAgent.name} — ${modalAgent.cves.length} CVE`} onClose={closeModal}>

@@ -14,7 +14,7 @@ function statusOf(row) {
   return STATUS_LABELS[status] ? status : 'nouveau';
 }
 
-export default function CveModal({ cve, user, onClose }) {
+export default function CveModal({ cve, user, onClose, onBack, backLabel }) {
   const { notify } = useToast();
   const [tracking, setTracking] = useState({});
   const [loading, setLoading] = useState(true);
@@ -73,7 +73,7 @@ export default function CveModal({ cve, user, onClose }) {
   );
 
   return (
-    <Modal title={`${cve.cve} — ${cve.agents.length} agents`} onClose={onClose} toolbar={toolbar}>
+    <Modal title={`${cve.cve} — ${cve.agents.length} agents`} onClose={onClose} onBack={onBack} backLabel={backLabel} toolbar={toolbar}>
       {loading ? (
         <div className="modal-loading">Chargement des statuts…</div>
       ) : visibleAgents.length === 0 ? (
