@@ -4,7 +4,7 @@ import Modal from '../components/Modal';
 import {
   ChipList, ErrorBox, Loader, PageHeader, ReloadButton, SearchInput, Select, Stat, Stats,
 } from '../components/ui';
-import { fetchDataset, fetchJson } from '../lib/api';
+import { fetchBucketDataset, fetchJson } from '../lib/api';
 import { SEVERITY_ORDER, sevClass } from '../lib/constants';
 import CveModal from './actionPlan/CveModal';
 import { usePaging } from '../lib/usePaging';
@@ -40,9 +40,10 @@ function SortableTh({ label, sortKey, sort, onSort }) {
 export default function ActionPlan() {
   const [day, setDay] = useState(null); // null = latest.json
   const [data, setData] = useState({ cves: [], agents: [], meta: {} });
-  const [status, setStatus] = useState('loading'); // loading | ready | error
+  const [status, setStatus] = useState('loading'); // loading | streaming | ready | error
   const [errorReason, setErrorReason] = useState('');
   const [user, setUser] = useState(null);
+  const [progress, setProgress] = useState({ loaded: 0, total: null });
 
   const [tab, setTab] = useState('package');
   const [packageSort, setPackageSort] = useState({ key: 'cveCount', dir: -1 });
@@ -65,19 +66,22 @@ export default function ActionPlan() {
         ? `/data/daily_action_plan/data_${targetDay}.json`
         : '/data/daily_action_plan/latest.json';
 
-      const [dataset, me] = await Promise.all([
-        fetchDataset(url, (json) => {
-          const buckets = json?.aggregations?.vulnerabilities_by_agent?.buckets;
-          if (!buckets) {
-            throw new Error('Structure inattendue : aggregations.vulnerabilities_by_agent.buckets introuvable');
-          }
-          return { ...transformBuckets(buckets), meta: json.meta || {} };
-        }),
-        fetchCurrentUser(),
-      ]);
+      // L'utilisateur est chargé à part : ses droits servent aux modales, pas à l'affichage
+      fetchCurrentUser().then((me) => myRequest === requestId.current && setUser(me));
+
+      // Premier chargement : les données s'affichent au fil du téléchargement.
+      // Fichier inchangé (même ETag) : résultat déjà calculé, affiché immédiatement.
+      const dataset = await fetchBucketDataset(url, {
+        transform: ({ meta, buckets }) => ({ ...transformBuckets(buckets), meta }),
+        onPartial: (partial, loaded, total) => {
+          if (myRequest !== requestId.current) return;
+          setData(partial);
+          setProgress({ loaded, total });
+          setStatus('streaming');
+        },
+      });
       if (myRequest !== requestId.current) return; // une requête plus récente a pris le relais
 
-      setUser(me);
       setData(dataset);
       setStatus('ready');
     } catch (err) {
@@ -177,6 +181,8 @@ export default function ActionPlan() {
         {period && <span className="period-pill">{period}</span>}
         {lastSync && <span className="period-pill">dernière détection {lastSync}</span>}
       </>
+    ) : status === 'streaming' ? (
+      `Chargement progressif… ${cves.length} CVE déjà affichées`
     ) : status === 'loading' ? 'Chargement des vulnérabilités…' : 'Impossible de charger les données';
 
   return (
@@ -204,7 +210,22 @@ export default function ActionPlan() {
         </div>
       )}
 
-      {status === 'ready' && cves.length > 0 && (
+      {status === 'streaming' && (
+        <div className="stream-progress clay-card" role="status" aria-live="polite">
+          <span className="loader sm" />
+          <span>
+            Chargement en cours… {progress.loaded.toLocaleString('fr-FR')}
+            {progress.total ? ` / ${progress.total.toLocaleString('fr-FR')}` : ''} occurrences
+          </span>
+          {progress.total > 0 && (
+            <span className="stream-bar">
+              <i style={{ width: `${Math.min(100, (progress.loaded / progress.total) * 100)}%` }} />
+            </span>
+          )}
+        </div>
+      )}
+
+      {(status === 'ready' || status === 'streaming') && cves.length > 0 && (
         <>
           <Stats>
             <Stat tone="accent" value={cves.length} label="CVE distinctes" />
@@ -217,12 +238,14 @@ export default function ActionPlan() {
             <Stat value={sevCounts.Low} label="Low" />
           </Stats>
 
+          {status === 'ready' && (
           <section className="remediation-section">
             <h2 className="section-title">
               Remédiations à effet multiple <small>— un correctif, plusieurs CVE résolus</small>
             </h2>
             <RemediationCarousel remediations={remediations} />
           </section>
+          )}
 
           <div className="toolbar clay-card">
             <div className="tabs" role="tablist" aria-label="Mode d'affichage">

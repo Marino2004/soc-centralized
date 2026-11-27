@@ -451,6 +451,10 @@ tbody tr:hover td { background: var(--row-hover); }
 .row-link { padding: 0; border: 0; background: none; color: var(--fg); font-family: var(--font-display); font-weight: 800; font-size: 1rem; text-align: left; overflow-wrap: anywhere; }
 .row-link:hover { color: var(--accent-text); }
 .count-pill { display: inline-block; padding: 3px 14px; border-radius: 9999px; background: linear-gradient(135deg, #a78bfa, #7c3aed); color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 0.8rem; text-shadow: 0 1px 2px rgba(60, 20, 120, 0.35); white-space: nowrap; }
+.loader.sm { width: 18px; height: 18px; border-width: 3px; flex: none; }
+.stream-progress { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 24px; padding: 14px 22px; border-radius: var(--radius-sm); font-weight: 700; color: var(--muted); }
+.stream-bar { flex: 1 1 160px; height: 10px; border-radius: 9999px; background: var(--track); box-shadow: var(--shadow-pressed-sm); overflow: hidden; }
+.stream-bar i { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #c4b5fd, #7c3aed); transition: width 0.25s ease; }
 .load-more { display: flex; justify-content: center; padding: 18px 0 6px; }
 td.fix { font-weight: 700; }
 td.fix.muted { color: var(--muted); font-weight: 500; }
