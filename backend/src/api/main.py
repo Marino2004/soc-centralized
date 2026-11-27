@@ -8,6 +8,8 @@ from fastapi.responses import ORJSONResponse
 from src.utils.wazuh_utils import build_clients
 from src.auth.auth_routes import router as auth_router
 from fastapi import Body, Depends, FastAPI, HTTPException, Request
+from src.clients.glpi_client import GlpiError, GlpiNotConfigured, ticket_url
+from src.services.glpi_ticket_service import GlpiTicketService, TicketAlreadyExists, TicketContext
 from src.services.sla_analytics_service import SlaAnalyticsService
 from src.models.schemas.sla_analytics import VulnDashboardResponse
 from src.models.db.vulnerability_tracking import VulnerabilityTracking
@@ -25,6 +27,7 @@ app.include_router(daily_action_plan_router)
 indexer_client, _manager_client = build_clients()
 tracking_service = VulnerabilityTrackingService(wazuh_client=indexer_client)
 dashboard_service = SlaAnalyticsService()
+glpi_ticket_service = GlpiTicketService()
 
 @app.get("/api/me")
 def get_me(identity: dict = Depends(require_role("technicien", "admin_cyber"))):
@@ -51,6 +54,7 @@ def get_vulnerability_statuses_for_cve(
                 VulnerabilityTracking.validated_by,
                 VulnerabilityTracking.validated_at,
                 VulnerabilityTracking.validation_comment,
+                VulnerabilityTracking.glpi_ticket_id,
             ).where(VulnerabilityTracking.cve_id == cve_id)
         ).all()
         return [
@@ -68,6 +72,8 @@ def get_vulnerability_statuses_for_cve(
                 "validated_by": r.validated_by,
                 "validated_at": r.validated_at.isoformat() if r.validated_at else None,
                 "validation_comment": r.validation_comment or [],
+                "glpi_ticket_id": r.glpi_ticket_id,
+                "glpi_ticket_url": ticket_url(r.glpi_ticket_id),
             }
             for r in rows
         ]
@@ -92,6 +98,7 @@ def list_vulnerabilities(_=Depends(require_role("technicien", "admin_cyber"))):
                 VulnerabilityTracking.validated_by,
                 VulnerabilityTracking.validated_at,
                 VulnerabilityTracking.validation_comment,
+                VulnerabilityTracking.glpi_ticket_id,
             )
         ).all()
         t2 = time.perf_counter()
@@ -110,6 +117,8 @@ def list_vulnerabilities(_=Depends(require_role("technicien", "admin_cyber"))):
                 "validated_by": r.validated_by,
                 "validated_at": r.validated_at.isoformat() if r.validated_at else None,
                 "validation_comment": r.validation_comment or [],
+                "glpi_ticket_id": r.glpi_ticket_id,
+                "glpi_ticket_url": ticket_url(r.glpi_ticket_id),
             }
             for r in rows
         ]
@@ -154,6 +163,30 @@ def validate_vulnerability(
         raise HTTPException(409, "CVE toujours détectée par Wazuh — validation refusée.")
 
     return {"status": new_status.value}
+
+@app.post("/api/vulnerabilities/{cve_id}/{agent_name}/ticket")
+def create_glpi_ticket(
+    cve_id: str,
+    agent_name: str,
+    context: TicketContext | None = None,
+    identity: dict = Depends(require_role("admin_cyber")),
+):
+    """Crée dans GLPI le ticket de correction de la vulnérabilité (réservé à l'admin cyber)."""
+    try:
+        ticket_id = glpi_ticket_service.create_ticket(
+            cve_id=cve_id, agent_name=agent_name, admin=identity["username"], context=context
+        )
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    except TicketAlreadyExists as e:
+        raise HTTPException(409, str(e))
+    except GlpiNotConfigured as e:
+        raise HTTPException(503, str(e))
+    except GlpiError as e:
+        logger.error("GLPI : création du ticket %s/%s échouée : %s", cve_id, agent_name, e)
+        raise HTTPException(502, f"GLPI : {e}")
+    return {"ticket_id": ticket_id, "ticket_url": ticket_url(ticket_id)}
+
 
 @app.get("/api/sla/dashboard", response_model=VulnDashboardResponse)
 def get_vuln_dashboard(_=Depends(require_role("technicien", "admin_cyber"))):

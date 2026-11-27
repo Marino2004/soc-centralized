@@ -65,3 +65,14 @@ export const ShieldIcon = (p) => (
     <path d="M9 12l2 2 4-4" />
   </svg>
 );
+export const TicketIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M3 9a2 2 0 0 0 0 6v3a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-3a2 2 0 0 1 0-6V6a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1z" />
+    <path d="M14 5v14" strokeDasharray="2 3" />
+  </svg>
+);
+export const ExternalIcon = (p) => (
+  <svg {...base} {...p}>
+    <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </svg>
+);

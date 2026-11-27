@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ExternalIcon, TicketIcon } from '../../components/Icons';
 import Modal from '../../components/Modal';
 import { SearchInput, Select } from '../../components/ui';
 import { apiFetch, postJson, readErrorDetail } from '../../lib/api';
@@ -22,6 +23,7 @@ export default function CveModal({ cve, user, onClose }) {
 
   const canTreat = user?.role === 'technicien';
   const canValidate = user?.role === 'admin_cyber';
+  const canTicket = user?.role === 'admin_cyber'; // création de ticket GLPI : admin uniquement
 
   const fetchStatuses = useCallback(
     async (force = false) => {
@@ -85,6 +87,8 @@ export default function CveModal({ cve, user, onClose }) {
             row={tracking[keyOf(cve.cve, agent.name)]}
             canTreat={canTreat}
             canValidate={canValidate}
+            canTicket={canTicket}
+            cveTitle={cve.title}
             refresh={() => fetchStatuses(true)}
             notify={notify}
           />
@@ -94,11 +98,12 @@ export default function CveModal({ cve, user, onClose }) {
   );
 }
 
-function AgentRow({ cveId, agent, row, canTreat, canValidate, refresh, notify }) {
+function AgentRow({ cveId, agent, row, canTreat, canValidate, canTicket, cveTitle, refresh, notify }) {
   const [openForm, setOpenForm] = useState(null); // null | 'traite' | 'valide'
   const [text, setText] = useState('');
   const [textError, setTextError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ticketBusy, setTicketBusy] = useState(false);
 
   const status = statusOf(row);
   const comments = buildCommentItems(row);
@@ -108,6 +113,34 @@ function AgentRow({ cveId, agent, row, canTreat, canValidate, refresh, notify })
     setTextError(false);
     if (openForm !== type) setText('');
     setOpenForm((cur) => (cur === type ? null : type));
+  }
+
+  // Crée le ticket de correction dans GLPI à partir des données du plan d'action
+  async function createTicket() {
+    setTicketBusy(true);
+    try {
+      const known = (v) => (v && v !== '—' ? v : null);
+      const res = await postJson(`${url}/ticket`, {
+        title: known(cveTitle),
+        agent_id: known(agent.id),
+        condition: known(agent.condition),
+        package: known(agent.package),
+      });
+      if (!res.ok) {
+        const detail = await readErrorDetail(res);
+        await refresh(); // un 409 signifie qu'un ticket existe déjà : on affiche son lien
+        notify(`Ticket GLPI : ${detail || `HTTP ${res.status}`}`, 'error');
+        return;
+      }
+      const data = await res.json();
+      await refresh();
+      notify(`Ticket GLPI #${data.ticket_id} créé`, 'success');
+    } catch (err) {
+      console.error('Création du ticket GLPI échouée :', err);
+      notify(`Ticket GLPI : ${err.message}`, 'error');
+    } finally {
+      setTicketBusy(false);
+    }
   }
 
   async function submit(action) {
@@ -197,6 +230,28 @@ function AgentRow({ cveId, agent, row, canTreat, canValidate, refresh, notify })
         >
           Valider
         </button>
+
+        {row?.glpi_ticket_id ? (
+          row.glpi_ticket_url ? (
+            <a
+              className="clay-btn clay-btn-secondary clay-btn-sm"
+              href={row.glpi_ticket_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Ouvrir le ticket dans GLPI"
+            >
+              <TicketIcon /> Ticket GLPI #{row.glpi_ticket_id} <ExternalIcon />
+            </a>
+          ) : (
+            <span className="asset">Ticket GLPI #{row.glpi_ticket_id}</span>
+          )
+        ) : (
+          canTicket && (
+            <button type="button" className="clay-btn clay-btn-secondary clay-btn-sm" onClick={createTicket} disabled={ticketBusy}>
+              <TicketIcon /> {ticketBusy ? 'Création…' : 'Créer un ticket GLPI'}
+            </button>
+          )
+        )}
       </div>
 
       {openForm && (
