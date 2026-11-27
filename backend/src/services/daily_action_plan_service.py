@@ -91,7 +91,7 @@ class DailyActionPlanService:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
+            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"), default=str)
 
         if new_only and full_output_path:
             full_payload = {

@@ -25,7 +25,7 @@ PIPELINE_NAME = "daily_action_plan"
 def _dump(payload: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), encoding="utf-8"
     )
 
 

@@ -59,7 +59,7 @@ class CoverageService:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2, default=str)
+            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"), default=str)
 
         logger.info(
             "data.json généré : %s (%d/%d agents inactifs, %.3f%% de perte, réf=%s)",

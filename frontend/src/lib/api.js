@@ -56,3 +56,34 @@ export async function readErrorDetail(res) {
   }
   return res.text().catch(() => '');
 }
+
+// ---------------------------------------------------------------------------
+// JSON volumineux (plan d'action, couverture) : « en cache tant que rien n'a changé »
+//
+// - on envoie toujours la requête avec `cache: 'no-cache'` : le navigateur la REVALIDE
+//   (If-None-Match) et nginx répond 304 si le fichier n'a pas bougé -> aucun
+//   retéléchargement ;
+// - si l'ETag est identique à celui de la dernière lecture, on réutilise directement le
+//   résultat déjà analysé et transformé (ni JSON.parse, ni transformation) ;
+// - dès que le job live / daily réécrit le fichier (nouvelles vulnérabilités), l'ETag
+//   change et la nouvelle version est chargée.
+// ---------------------------------------------------------------------------
+const datasetCache = new Map(); // url -> { etag, value }
+
+export async function fetchDataset(url, transform = (json) => json) {
+  const res = await apiFetch(url, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  // la date fait partie de la clé : certaines transformations dépendent du jour (ex. jours d'inactivité)
+  const stamp = res.headers.get('ETag') || res.headers.get('Last-Modified');
+  const etag = stamp && `${stamp}|${new Date().toDateString()}`;
+  const hit = datasetCache.get(url);
+  if (etag && hit && hit.etag === etag) {
+    res.body?.cancel().catch(() => {});
+    return hit.value;
+  }
+
+  const value = transform(await res.json());
+  if (etag) datasetCache.set(url, { etag, value });
+  return value;
+}

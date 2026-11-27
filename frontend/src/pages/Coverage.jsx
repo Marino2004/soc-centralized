@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Modal from '../components/Modal';
 import { ChipList, ErrorBox, Loader, PageHeader, ReloadButton, SearchInput, Select, Stat, Stats } from '../components/ui';
-import { fetchJson } from '../lib/api';
+import { fetchDataset } from '../lib/api';
 import { COVERAGE_LABEL, COVERAGE_WEIGHT, NEVER_CONNECTED_SENTINEL_YEAR } from '../lib/constants';
 
 // ---------------------------------------------------------------
@@ -87,10 +87,12 @@ export default function Coverage() {
   const load = useCallback(async () => {
     setStatus('loading');
     try {
-      const json = await fetchJson('/data/coverage/latest.json');
-      if (!json?.agents) throw new Error('Structure inattendue : agents introuvable');
-      setAgents(enrichAgents(json.agents));
-      setMeta(json.meta || {});
+      const dataset = await fetchDataset('/data/coverage/latest.json', (json) => {
+        if (!json?.agents) throw new Error('Structure inattendue : agents introuvable');
+        return { agents: enrichAgents(json.agents), meta: json.meta || {} };
+      });
+      setAgents(dataset.agents);
+      setMeta(dataset.meta);
       setStatus('ready');
     } catch (err) {
       console.error('Erreur chargement coverage:', err);

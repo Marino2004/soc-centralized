@@ -4,7 +4,7 @@ import Modal from '../components/Modal';
 import {
   ChipList, ErrorBox, Loader, PageHeader, ReloadButton, SearchInput, Select, Stat, Stats,
 } from '../components/ui';
-import { apiFetch, fetchJson } from '../lib/api';
+import { fetchDataset, fetchJson } from '../lib/api';
 import { SEVERITY_ORDER, sevClass } from '../lib/constants';
 import CveModal from './actionPlan/CveModal';
 import { usePaging } from '../lib/usePaging';
@@ -65,15 +65,20 @@ export default function ActionPlan() {
         ? `/data/daily_action_plan/data_${targetDay}.json`
         : '/data/daily_action_plan/latest.json';
 
-      const [json, me] = await Promise.all([fetchJson(url), fetchCurrentUser()]);
+      const [dataset, me] = await Promise.all([
+        fetchDataset(url, (json) => {
+          const buckets = json?.aggregations?.vulnerabilities_by_agent?.buckets;
+          if (!buckets) {
+            throw new Error('Structure inattendue : aggregations.vulnerabilities_by_agent.buckets introuvable');
+          }
+          return { ...transformBuckets(buckets), meta: json.meta || {} };
+        }),
+        fetchCurrentUser(),
+      ]);
       if (myRequest !== requestId.current) return; // une requête plus récente a pris le relais
 
-      const buckets = json?.aggregations?.vulnerabilities_by_agent?.buckets;
-      if (!buckets) {
-        throw new Error('Structure inattendue : aggregations.vulnerabilities_by_agent.buckets introuvable');
-      }
       setUser(me);
-      setData({ ...transformBuckets(buckets), meta: json.meta || {} });
+      setData(dataset);
       setStatus('ready');
     } catch (err) {
       if (myRequest !== requestId.current) return;
